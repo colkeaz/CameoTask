@@ -1,0 +1,8 @@
+Fourpoint_CIR_Run1.json
+.venv/
+images/
+__pycache__/
+wandb/
+*.pth
+.ipynb_checkpoints/
+schema.json
