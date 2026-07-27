@@ -53,6 +53,16 @@ def main():
     # Get all unique product images from HuggingFace dataset
     print("Loading products gallery...")
     products = load_dataset("allietran/CAMEO", "products", split="test")
+
+    # Build mappings: image_path (relative) -> product_id, and filename (basename) -> product_id
+    image_path_to_product_id = {}
+    filename_to_product_id = {}
+    for item in products:
+        img_path = item["image_path"]
+        pid = item["product_id"]
+        image_path_to_product_id[img_path] = pid
+        filename_to_product_id[os.path.basename(img_path)] = pid
+
     gallery_images = list(set([item["image_path"] for item in products]))
     
     # We create a simple dataloader to batch process gallery images
@@ -82,7 +92,12 @@ def main():
     gallery_feats = torch.cat(gallery_feats, dim=0) # Shape: (N, D)
     print(f"Successfully embedded {gallery_feats.size(0)} database images.")
     
-    # 3. Query Forward Pass
+    # 3. Load raw query metadata (for building structured output)
+    queries_path = "final_questions_CAMEO.json"
+    with open(queries_path, "r", encoding="utf-8") as f:
+        queries_metadata = json.load(f)
+
+    # 4. Query Forward Pass (CIR only — QA uses a separate pipeline)
     print("Processing queries...")
     results = {}
     
@@ -90,7 +105,31 @@ def main():
         for query_id, q in dataset.queries_data.items():
             if "image_path" not in q or "question" not in q:
                 continue
-                
+
+            # Use translated question if available, else fall back to original
+            question_text = q.get("translated_question", q["question"])
+            # Image path basename (just the filename, no subfolder prefix)
+            image_basename = os.path.basename(q["image_path"])
+            product_id_raw = q.get("product_id", "")
+            # Convert product_id to int if numeric, else keep as string
+            try:
+                product_id = int(product_id_raw)
+            except (ValueError, TypeError):
+                product_id = product_id_raw
+
+            if query_id.startswith("QA-"):
+                # QA queries: image retrieval is not applicable.
+                # Answer text and review IDs require a separate NLP/review-search pipeline.
+                results[query_id] = {
+                    "image_path": image_basename,
+                    "product_id": product_id,
+                    "question": question_text,
+                    "answer": "",
+                    "answer_review_id": []
+                }
+                continue
+
+            # CIR queries: run composed image retrieval
             ref_img_path = q["image_path"]
             text = q["question"]
             
@@ -100,18 +139,39 @@ def main():
             # Composed embedding shape: (1, D)
             composed_feat = model(ref_img, tokens) 
             
-            # 4. Vectorized Ranking (Cosine Similarity via Matmul)
-            # Both are L2 normalized, so MatMul gives Cosine Similarity
+            # 5. Vectorized Ranking (Cosine Similarity via Matmul)
             similarities = torch.matmul(composed_feat, gallery_feats.T).squeeze(0) # Shape: (N,)
             
-            # 5. Extraction (Top 10)
+            # 6. Extraction (Top 10)
             topk_vals, topk_indices = torch.topk(similarities, k=10)
             
-            top10_filenames = [gallery_filenames[idx] for idx in topk_indices.cpu().numpy()]
-            results[query_id] = top10_filenames
+            top10_paths = [gallery_filenames[idx] for idx in topk_indices.cpu().numpy()]
+
+            # Convert full relative paths -> basenames, and map to product IDs
+            answer_filenames = [os.path.basename(p) for p in top10_paths]
+            answer_product_ids = [
+                image_path_to_product_id.get(p, filename_to_product_id.get(os.path.basename(p), -1))
+                for p in top10_paths
+            ]
+            # Convert product IDs to int where possible
+            converted_ids = []
+            for pid in answer_product_ids:
+                try:
+                    converted_ids.append(int(pid))
+                except (ValueError, TypeError):
+                    converted_ids.append(pid)
+            answer_product_ids = converted_ids
+
+            results[query_id] = {
+                "image_path": image_basename,
+                "product_id": product_id,
+                "question": question_text,
+                "answer": answer_filenames,
+                "answer_product_id": answer_product_ids
+            }
             
-    # 6. Export
-    output_filename = "Fourpoint_CIR_Run1.json"
+    # 7. Export
+    output_filename = "Fivepoint_CIR_Run1.json"
     with open(output_filename, "w", encoding="utf-8") as f:
         json.dump(results, f, indent=4, ensure_ascii=False)
         
