@@ -171,7 +171,7 @@ def main():
             }
             
     # 7. Export
-    output_filename = "Fourpoint_CIR_Run1.json"
+    output_filename = "Fivepoint_CIR_Run1.json"
     with open(output_filename, "w", encoding="utf-8") as f:
         json.dump(results, f, indent=4, ensure_ascii=False)
         

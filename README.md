@@ -51,7 +51,7 @@ Once `best_model.pth` is available, run:
 ```bash
 python inference.py
 ```
-This script will output `Fourpoint_CIR_Run1.json` which contains the final rankings formatted specifically for the competition submission.
+This script will output `Fivepoint_CIR_Run1.json` which contains the final rankings formatted specifically for the competition submission.
 
 ## Changing Models / Customization
 
